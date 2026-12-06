@@ -537,22 +537,55 @@ process() {
                         "${TESTS}" 2>&1 | tee ${OUTPUT}/tests/tests.log
             RESULT=${PIPESTATUS[0]}
             echo "info: test logs were saved in: \"${OUTPUT}/tests/tests.log\"."
+
             if test -f "${PREMATURE_EXIT_FILENAME}"
             then
                 echo "error: \"${PREMATURE_EXIT_FILENAME}\" is still present."
                 if [[ ${RESULT} -eq 0 ]]
                 then
-                    RESULT=1
+                    RESULT=1000
                 fi
             fi
+
+            # further run the cppcheck tool if available
+            #
+            if test -x /usr/bin/cppcheck
+            then
+                CPPCHECK_CACHE_PATH="${BUILD}/${TYPE}/tmp/cppcheck-cache"
+                mkdir -p "${CPPCHECK_CACHE_PATH}"
+                echo "info: running cppcheck... (This can take minutes the first time! Be patient.)"
+                if ! /usr/bin/cppcheck \
+                    -I "${DIST_DIR}/include" \
+                    -j ${PROCESSORS} \
+                    --cppcheck-build-dir="${CPPCHECK_CACHE_PATH}" \
+                    --suppressions-list="../../cmake/scripts/cppcheck-suppressions.txt" \
+                    --library="${TOPDIR}/cmake/scripts/cppcheck.cfg" \
+                    --error-exitcode=1 \
+                    --quiet \
+                        .
+                then
+                    if [[ ${RESULT} -eq 0 ]]
+                    then
+                        RESULT=1001
+                    fi
+                fi
+            fi
+
             if [[ ${RESULT} -ne 0 ]]
             then
-                if [[ ${RESULT} -eq 1 ]]
-                then
-                    echo "error: ${RESULT} test(s) failed."
-                else
-                    echo "error: ${RESULT} tests failed."
-                fi
+                # Expected error codes from catch2 v3:
+                #
+                #  1 -- UnspecifiedErrorExitCode
+                #  2 -- NoTestsRunExitCode
+                #  3 -- UnmatchedTestSpecExitCode
+                #  4 -- AllTestsSkippedExitCode
+                #  5 -- InvalidTestSpecExitCode
+                #  42 -- TestFailureExitCode
+                #  1000 -- tests.log not deleted
+                #  1001 -- cppcheck failed
+                #  ... -- others, we do not know
+                #
+                echo "error: test(s) failed; error code: ${RESULT}."
                 return 1
             fi
         fi
